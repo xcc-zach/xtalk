@@ -251,10 +251,49 @@ def _resolve_relative_time(query: str) -> str:
 
 
 WEB_SEARCH_TOOL = "web_search"
+KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
+
+
+def _format_search_results(items: List[Dict[str, Any]], link_key: str) -> str:
+    """Format search hits as the numbered list the agent expects."""
+    if not items:
+        return "No relevant results found."
+    lines = [
+        "[The following are factual results from a search engine. "
+        "Cite all times, numbers, and names exactly as shown — "
+        "do NOT modify or reinterpret them.]"
+    ]
+    for i, it in enumerate(items, 1):
+        title = (it.get("title") or "").strip()
+        snippet = (it.get("snippet") or "").strip()
+        link = (it.get(link_key) or "").strip()
+        lines.append(f"{i}. {title} — {snippet}\n{link}")
+    return "\n".join(lines)
+
+
+def _keenable_search(requests_mod: Any, api_key: str, query: str, limit: int) -> str:
+    """Search with Keenable (https://docs.keenable.ai/api-reference/search).
+
+    Keenable has no region or language targeting, so ``region`` and ``lang``
+    are not sent; unknown parameters would be rejected with a 400.
+    """
+    resp = requests_mod.post(
+        KEENABLE_SEARCH_URL,
+        headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+        json={"query": query, "max_results": limit},
+        timeout=12,
+    )
+    data = resp.json() if resp.ok else {}
+    items = (data.get("results") or [])[:limit]
+    return _format_search_results(items, link_key="url")
 
 
 def build_web_search_tool() -> BaseTool:
-    """Build a Serper-based web search tool with graceful degradation."""
+    """Build a Serper-based web search tool with graceful degradation.
+
+    Serper is the default backend. When no Serper key is set but
+    ``KEENABLE_API_KEY`` is, the tool searches with Keenable instead.
+    """
 
     # JSON schema for tool arguments
     args_schema: Dict[str, Any] = {
@@ -282,6 +321,7 @@ def build_web_search_tool() -> BaseTool:
     }
 
     resolved_key = _resolve_env("SERPER_API_KEY", "GOOGLE_SERPER_API_KEY") or ""
+    keenable_key = "" if resolved_key else (_resolve_env("KEENABLE_API_KEY") or "")
 
     search_description = """Search the web for accurate, up-to-date information.
 You MUST call this tool when the user's question involves ANY of the following:
@@ -308,11 +348,14 @@ LANGUAGE RULE: The search query MUST use the SAME language as the user's questio
         except Exception:
             return "Search service is unavailable: missing requests package."
 
-        if not resolved_key:
+        if not resolved_key and not keenable_key:
             return "Search service is unavailable: missing SERPER_API_KEY."
 
         try:
             query = _resolve_relative_time(query)
+            limit = max(1, min(10, int(max_results or 5)))
+            if keenable_key:
+                return _keenable_search(requests, keenable_key, query, limit)
             headers = {
                 "X-API-KEY": resolved_key,
                 "Content-Type": "application/json",
@@ -331,22 +374,8 @@ LANGUAGE RULE: The search query MUST use the SAME language as the user's questio
                 timeout=12,
             )
             data = resp.json() if resp.ok else {}
-            items = (data.get("organic") or [])[
-                : max(1, min(10, int(max_results or 5)))
-            ]
-            if not items:
-                return "No relevant results found."
-            lines = [
-                "[The following are factual results from a search engine. "
-                "Cite all times, numbers, and names exactly as shown — "
-                "do NOT modify or reinterpret them.]"
-            ]
-            for i, it in enumerate(items, 1):
-                title = (it.get("title") or "").strip()
-                snippet = (it.get("snippet") or "").strip()
-                link = (it.get("link") or "").strip()
-                lines.append(f"{i}. {title} — {snippet}\n{link}")
-            return "\n".join(lines)
+            items = (data.get("organic") or [])[:limit]
+            return _format_search_results(items, link_key="link")
         except Exception as e:  # fail-safe
             return f"Search error: {e}"
 

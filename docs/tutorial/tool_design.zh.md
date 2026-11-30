@@ -85,7 +85,7 @@ xtalk_instance = (
 
 内置工具包括 `web_search`、`get_time`，以及静音、语速、音色和情绪等流水线控制工具。`DefaultAgent` 默认注册 `web_search`、`get_time`、`set_speed` 和 `silence`；`set_voice` 与 `set_emotion` 只在对应配置可用时注册。
 
-要启用 `web_search`，需要设置 `SERPER_API_KEY` 或 `GOOGLE_SERPER_API_KEY`。详见 [SerperDev](https://serper.dev/)。
+要启用 `web_search`，需要设置 `SERPER_API_KEY` 或 `GOOGLE_SERPER_API_KEY`。详见 [SerperDev](https://serper.dev/)。如果没有设置 Serper 密钥，也可以设置 `KEENABLE_API_KEY`，改用 [Keenable](https://docs.keenable.ai/) 搜索；只要设置了 Serper 密钥就优先使用 Serper，且 Keenable 会忽略 `region`/`lang`。
 
 ## 工具类型
 
