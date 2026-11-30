@@ -85,7 +85,7 @@ xtalk_instance = (
 
 Built-in tools include `web_search`, `get_time`, and pipeline controls for silence, speech speed, voice, and emotion. `DefaultAgent` registers `web_search`, `get_time`, `set_speed`, and `silence` by default. `set_voice` and `set_emotion` are registered only when their corresponding configuration is available.
 
-To enable `web_search`, set `SERPER_API_KEY` or `GOOGLE_SERPER_API_KEY`. See [SerperDev](https://serper.dev/).
+To enable `web_search`, set `SERPER_API_KEY` or `GOOGLE_SERPER_API_KEY`. See [SerperDev](https://serper.dev/). If no Serper key is set, you can set `KEENABLE_API_KEY` instead to search with [Keenable](https://docs.keenable.ai/); Serper is used whenever its key is present, and `region`/`lang` are ignored on Keenable.
 
 ## Tool Types
 
