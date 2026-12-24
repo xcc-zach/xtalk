@@ -32,7 +32,12 @@ def fake_requests(monkeypatch):
 
 
 def _clear_keys(monkeypatch):
-    for name in ("SERPER_API_KEY", "GOOGLE_SERPER_API_KEY", "KEENABLE_API_KEY"):
+    for name in (
+        "SERPER_API_KEY",
+        "GOOGLE_SERPER_API_KEY",
+        "KEENABLE_API_KEY",
+        "SEARCHAPI_API_KEY",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
