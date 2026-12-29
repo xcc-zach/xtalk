@@ -252,6 +252,9 @@ def _resolve_relative_time(query: str) -> str:
 
 WEB_SEARCH_TOOL = "web_search"
 KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
+SEARCHAPI_SEARCH_URL = "https://www.searchapi.io/api/v1/search"
+SEARCHAPI_NO_RESULTS = "Google didn't return any results."
+GOOGLE_REDIRECT_PREFIX = "https://www.google.com/goto?"
 
 
 def _format_search_results(items: List[Dict[str, Any]], link_key: str) -> str:
@@ -288,11 +291,70 @@ def _keenable_search(requests_mod: Any, api_key: str, query: str, limit: int) ->
     return _format_search_results(items, link_key="url")
 
 
+def _searchapi_language(lang: str) -> str:
+    """Map a language code such as ``en-US`` to one SearchApi accepts."""
+    code = lang.strip().lower()
+    base = code.split("-")[0]
+    if base == "zh":
+        return "zh-tw" if code in ("zh-tw", "zh-hk", "zh-hant") else "zh-cn"
+    if base == "he":
+        return "iw"
+    return code if code in ("pt-br", "pt-pt", "es-419") else base
+
+
+def _searchapi_search(
+    requests_mod: Any,
+    api_key: str,
+    query: str,
+    limit: int,
+    region: Optional[str],
+    lang: Optional[str],
+) -> str:
+    """Search Google with SearchApi (https://www.searchapi.io/docs/google).
+
+    A failed search raises, because SearchApi can report one with HTTP 200 and
+    it must not read as "No relevant results found." to the agent. Google
+    returns some links as redirects, so those titles also name the site.
+    """
+    if not re.fullmatch(r"[!-~]+", api_key):
+        raise ValueError("SEARCHAPI_API_KEY contains invalid characters")
+    params = {"engine": "google", "q": query}
+    if region and re.fullmatch(r"[A-Za-z]{2}", region.strip()):
+        params["gl"] = region.strip().lower()
+    if lang and lang.strip():
+        params["hl"] = _searchapi_language(lang)
+    resp = requests_mod.get(
+        SEARCHAPI_SEARCH_URL,
+        headers={"Authorization": f"Bearer {api_key}"},
+        params=params,
+        timeout=12,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"SearchApi returned HTTP {resp.status_code}")
+    data = resp.json()
+    if (data.get("search_metadata") or {}).get("status") != "Success":
+        raise RuntimeError("SearchApi did not finish the search")
+    error = data.get("error")
+    if error and error != SEARCHAPI_NO_RESULTS:
+        raise RuntimeError("SearchApi reported an error for this search")
+
+    results = data.get("organic_results") or []
+    items = [it for it in results if it.get("link")]
+    if results and not items:
+        raise RuntimeError("SearchApi returned results without links")
+    for it in items:
+        site = (it.get("domain") or it.get("source") or "").removeprefix("www.")
+        if site and it["link"].startswith(GOOGLE_REDIRECT_PREFIX):
+            it["title"] = f"{it.get('title') or ''} ({site})"
+    return _format_search_results(items[:limit], link_key="link")
+
+
 def build_web_search_tool() -> BaseTool:
     """Build a Serper-based web search tool with graceful degradation.
 
     Serper is the default backend. When no Serper key is set but
-    ``KEENABLE_API_KEY`` is, the tool searches with Keenable instead.
+    ``KEENABLE_API_KEY`` is, the tool searches with Keenable instead. With only
+    ``SEARCHAPI_API_KEY`` set, it searches with SearchApi.
     """
 
     # JSON schema for tool arguments
@@ -322,6 +384,7 @@ def build_web_search_tool() -> BaseTool:
 
     resolved_key = _resolve_env("SERPER_API_KEY", "GOOGLE_SERPER_API_KEY") or ""
     keenable_key = "" if resolved_key else (_resolve_env("KEENABLE_API_KEY") or "")
+    searchapi_key = _resolve_env("SEARCHAPI_API_KEY") or ""
 
     search_description = """Search the web for accurate, up-to-date information.
 You MUST call this tool when the user's question involves ANY of the following:
@@ -348,7 +411,7 @@ LANGUAGE RULE: The search query MUST use the SAME language as the user's questio
         except Exception:
             return "Search service is unavailable: missing requests package."
 
-        if not resolved_key and not keenable_key:
+        if not resolved_key and not keenable_key and not searchapi_key:
             return "Search service is unavailable: missing SERPER_API_KEY."
 
         try:
@@ -356,6 +419,10 @@ LANGUAGE RULE: The search query MUST use the SAME language as the user's questio
             limit = max(1, min(10, int(max_results or 5)))
             if keenable_key:
                 return _keenable_search(requests, keenable_key, query, limit)
+            if not resolved_key:
+                return _searchapi_search(
+                    requests, searchapi_key, query, limit, region, lang
+                )
             headers = {
                 "X-API-KEY": resolved_key,
                 "Content-Type": "application/json",
